@@ -27,6 +27,9 @@ class SessionVault(private val context: Context) {
     var showNotificationDetails: Boolean
         get() = prefs.getBoolean("details", false)
         set(value) { prefs.edit().putBoolean("details", value).commit() }
+    var purchaseAlerts: Boolean
+        get() = prefs.getBoolean("purchases", false)
+        set(value) { prefs.edit().putBoolean("purchases", value).commit() }
     var blockNotified: Boolean
         get() = prefs.getBoolean("block_notified", false)
         set(value) { if (value != blockNotified) prefs.edit().putBoolean("block_notified", value).commit() }

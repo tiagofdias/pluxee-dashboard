@@ -26,13 +26,13 @@ private val Muted = Color(0xFF9DAFB4)
 private val Scheme = darkColorScheme(primary = Mint, onPrimary = Color(0xFF08251B), background = Color(0xFF0C141B), surface = Color(0xFF15232B), onSurface = Color(0xFFEAF4F2), secondary = Color(0xFF8BCCE0))
 
 @Composable
-fun PersonalApp(model: AppViewModel, onBiometric: (Boolean) -> Unit, onAlerts: () -> Unit, onExport: (String) -> Unit) {
+fun PersonalApp(model: AppViewModel, onBiometric: (Boolean) -> Unit, onAlerts: () -> Unit, onBattery: () -> Unit, onExport: (String) -> Unit) {
     MaterialTheme(colorScheme = Scheme, typography = Typography()) {
         Surface(Modifier.fillMaxSize()) {
             val state = model.state
             var page by remember { mutableIntStateOf(0) }
             var consent by remember { mutableStateOf(false) }
-            if (consent) AlertDialog(onDismissRequest = { consent = false }, title = { Text("Alertas em segundo plano") }, text = { Text("Para verificar movimentos com a app bloqueada, uma autorização de sessão fica cifrada neste dispositivo pelo Android Keystore, acessível ao serviço de verificação sem biometria. A palavra-passe não é guardada.\n\nVerificações a cada 2 minutos entre as 11:30 e as 15:00 e entre as 18:30 e as 22:30, e a cada 15 minutos no resto do dia. O Android pode pedir-te para permitir a utilização sem restrições de bateria. A primeira consulta não envia movimentos antigos. Podes desativar ou sair para apagar a autorização.") }, confirmButton = { TextButton(onClick = { consent = false; onAlerts() }) { Text("Ativar alertas") } }, dismissButton = { TextButton(onClick = { consent = false }) { Text("Cancelar") } })
+            if (consent) AlertDialog(onDismissRequest = { consent = false }, title = { Text("Alertas em segundo plano") }, text = { Text("Para verificar movimentos com a app bloqueada, uma autorização de sessão fica cifrada neste dispositivo pelo Android Keystore, acessível ao serviço de verificação sem biometria. A palavra-passe não é guardada.\n\nVerificações a cada cerca de 15 minutos, e de 5 minutos perto do dia em que costumas receber o carregamento. O Android pode adiá-las. A primeira consulta não envia movimentos antigos. Podes desativar ou sair para apagar a autorização.") }, confirmButton = { TextButton(onClick = { consent = false; onAlerts() }) { Text("Ativar alertas") } }, dismissButton = { TextButton(onClick = { consent = false }) { Text("Cancelar") } })
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (state.account == null && !state.demo) {
@@ -52,7 +52,7 @@ fun PersonalApp(model: AppViewModel, onBiometric: (Boolean) -> Unit, onAlerts: (
                             0 -> Overview(snapshot, state.demo, model::refresh) { page = 1 }
                             1 -> MovementsScreen(snapshot?.movements.orEmpty(), onExport)
                             2 -> Analytics(snapshot?.movements.orEmpty())
-                            else -> SettingsScreen(state, model, { onBiometric(true) }, { consent = true })
+                            else -> SettingsScreen(state, model, { onBiometric(true) }, { consent = true }, onBattery)
                         }
                     }
                     NavigationBar {
@@ -151,12 +151,14 @@ private fun Analytics(movements: List<Movement>) {
 }
 
 @Composable
-private fun SettingsScreen(state: AppState, model: AppViewModel, biometric: () -> Unit, alerts: () -> Unit) {
+private fun SettingsScreen(state: AppState, model: AppViewModel, biometric: () -> Unit, alerts: () -> Unit, battery: () -> Unit) {
     LazyColumn(contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item { Text("Ao teu ritmo", fontSize = 26.sp); Text("Segurança e notificações", color = Muted) }
         if (state.demo) item { Text("A demonstração usa apenas dados fictícios. Entra para ativar biometria e alertas.", color = Mint) }
         item { Setting("Desbloqueio biométrico", "Protege a sessão com a biometria forte do Android.", state.biometric, !state.demo && !state.loading) { if (it) biometric() else model.disableBiometric() } }
-        item { Setting("Novos movimentos", "A cada 2 minutos às refeições (11:30–15:00 e 18:30–22:30) e a cada 15 minutos no resto do dia.", state.alerts, !state.demo && !state.loading) { if (it) alerts() else model.disableAlerts() } }
+        item { Setting("Carregamentos", "Aviso quando entra dinheiro no cartão. A app aprende o teu dia habitual e verifica mais vezes nessa altura.", state.alerts, !state.demo && !state.loading) { if (it) alerts() else model.disableAlerts() } }
+        item { Setting("Também avisar pagamentos", "Receber um aviso por cada compra.", state.purchases, !state.demo && state.alerts) { model.purchases(it) } }
+        if (state.alerts) item { TextButton(onClick = battery) { Text("Avisos mais rápidos: permitir bateria sem restrições") } }
         item { Setting("Detalhes nas notificações", "Mostrar estabelecimento e montante. Desativado: mensagem discreta.", state.showDetails, !state.demo && state.alerts) { model.details(it) } }
         item { Card { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Text("Os teus dados ficam contigo", color = Mint, fontSize = 18.sp); Text("A app consulta diretamente a Pluxee. A sessão e o histórico são cifrados no dispositivo. A palavra-passe nunca é guardada. Sair apaga os dados locais e termina as verificações.", color = Muted); Text("A biometria desbloqueia uma sessão existente; quando a Pluxee a expirar, será necessário entrar novamente.", color = Muted, fontSize = 12.sp) } } }
         item { OutlinedButton(onClick = model::logout, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text(if (state.demo) "Sair da demonstração" else "Sair e apagar dados locais") } }

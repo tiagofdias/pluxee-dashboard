@@ -9,13 +9,20 @@ class CoreTest {
     private val purchase = Movement("29/10/2026", "EXAMPLE CAFE", -5.50, 28.64, null)
     @Test fun officialWireVector() { assertEquals("ZRaZftXG+9c78E2US+g0Ow==j1ce6NnE6HKape1N", WireCrypto.encrypt("Test", "j1ce6NnE6HKape1N")) }
     @Test fun randomIvPerRequest() { assertNotEquals(WireCrypto.encrypt("same"), WireCrypto.encrypt("same")) }
-    @Test fun fastChecksOnlyAroundMeals() {
-        fun next(time: String) = MealHours.nextCheck(java.time.ZonedDateTime.parse("2026-12-25T$time:00Z")).toLocalDateTime().toString()
-        assertEquals("2026-12-25T11:30", next("03:00"))
-        assertEquals("2026-12-25T12:02", next("12:00"))
-        assertEquals("2026-12-25T18:30", next("14:58"))
-        assertEquals("2026-12-26T11:30", next("22:29"))
-        assertEquals("2026-12-26T11:30", next("23:59"))
+    private fun topUp(date: String) = Movement(date, "Carregamento de EMPRESA", 220.0, null, null)
+    @Test fun checksFasterNearUsualTopUpDay() {
+        val history = listOf(topUp("24/10/2026"), topUp("23/11/2026"), purchase)
+        assertTrue(TopUps.expected(LocalDate.of(2026, 12, 21), history))
+        assertTrue(TopUps.expected(LocalDate.of(2026, 12, 27), history))
+        assertFalse(TopUps.expected(LocalDate.of(2026, 12, 10), history))
+        assertFalse(TopUps.expected(LocalDate.of(2026, 12, 24), history + topUp("22/12/2026")))
+        assertFalse(TopUps.expected(LocalDate.of(2026, 12, 24), listOf(purchase)))
+        assertTrue(TopUps.expected(LocalDate.of(2026, 12, 1), listOf(topUp("31/10/2026"))))
+    }
+    @Test fun topUpDatedBeforeLatestPurchaseStillAlerts() {
+        val latest = LocalDate.of(2026, 10, 29)
+        assertEquals(1, MovementLedger.newMovements(emptySet(), latest, listOf(topUp("27/10/2026"))).size)
+        assertTrue(MovementLedger.newMovements(emptySet(), latest, listOf(topUp("01/10/2026"))).isEmpty())
     }
     @Test fun firstSyncIsSilent() { assertTrue(MovementLedger.newMovements(null, null, listOf(purchase)).isEmpty()) }
     @Test fun settlementChangesNeverRealert() {

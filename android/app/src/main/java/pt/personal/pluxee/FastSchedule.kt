@@ -12,31 +12,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalTime
-import java.time.ZonedDateTime
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import kotlin.math.abs
 
-/** Frequent checks around meals, in phone time. WorkManager covers the rest of the day every 15 minutes. */
-object MealHours {
-    const val INTERVAL_MINUTES = 2L
-    private val windows = listOf(LocalTime.of(11, 30) to LocalTime.of(15, 0), LocalTime.of(18, 30) to LocalTime.of(22, 30))
-    fun nextCheck(now: ZonedDateTime): ZonedDateTime {
-        val candidate = now.plusMinutes(INTERVAL_MINUTES)
-        val time = candidate.toLocalTime()
-        if (windows.any { (start, end) -> time >= start && time < end }) return candidate
-        val start = windows.map { it.first }.firstOrNull { it > time }
-        return if (start != null) candidate.with(start) else candidate.plusDays(1).with(windows.first().first)
+/** Learns from each person's own history when their employer usually tops up the card. */
+object TopUps {
+    fun isTopUp(tx: Movement) = !tx.rejected && tx.amount > 0 && (tx.amount > 50 || "carregamento" in (tx.merchant + tx.rawDescription).lowercase())
+    /** True near the usual day of the month, until this month's top-up arrives. */
+    fun expected(today: LocalDate, movements: List<Movement>): Boolean {
+        val days = movements.filter(::isTopUp).mapNotNull { parseDay(it.date) }
+        if (days.any { it > today.minusDays(10) }) return false
+        return days.filter { it > today.minusMonths(4) }.any { past ->
+            // Compare with that day in the previous, current and next month, so month ends work.
+            (-1L..1L).any { offset ->
+                val month = YearMonth.from(today).plusMonths(offset)
+                abs(ChronoUnit.DAYS.between(month.atDay(minOf(past.dayOfMonth, month.lengthOfMonth())), today)) <= 3
+            }
+        }
     }
 }
 
 object FastSchedule {
     private fun intent(context: Context) = PendingIntent.getBroadcast(context, 0, Intent(context, FastCheckReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun next(context: Context) {
-        if (!SessionVault(context).alertsEnabled) return
+        val vault = SessionVault(context)
+        val history = runCatching {
+            vault.backgroundAccount()?.let { vault.readRecord(it) }?.optJSONObject("snapshot")?.let { Snapshot.fromJson(it).movements }
+        }.getOrNull().orEmpty()
+        if (!vault.alertsEnabled) return
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val at = MealHours.nextCheck(ZonedDateTime.now()).toInstant().toEpochMilli()
-        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(context))
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(context))
+        val at = System.currentTimeMillis() + (if (TopUps.expected(LocalDate.now(), history)) 5 else 15) * 60_000L
+        // Exact timing needs no permission once the person has chosen unrestricted battery use.
+        val exact = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) && exactAllowed(alarms)
+        try {
+            if (exact) { alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(context)); return }
+        } catch (_: SecurityException) { /* Fall back to approximate timing. */ }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(context))
     }
+    private fun exactAllowed(alarms: AlarmManager) = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
     fun cancel(context: Context) = context.getSystemService(AlarmManager::class.java).cancel(intent(context))
 }
 
@@ -48,7 +63,7 @@ class FastCheckReceiver : BroadcastReceiver() {
         wake.acquire(55_000)
         scope.launch {
             try {
-                // After a failure the chain stops; the next successful 15-minute check resumes it.
+                // After a failure the alarms stop; the next successful 15-minute check resumes it.
                 val check = launch { if (BackgroundCheck.run(app) == CheckResult.OK) FastSchedule.next(app) }
                 withTimeoutOrNull(50_000) { check.join() }
             } finally {

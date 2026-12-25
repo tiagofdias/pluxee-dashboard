@@ -8,15 +8,15 @@ Native Kotlin / Jetpack Compose companion to the web dashboard. Android 8.0+ (AP
 - Six-month spending comparison, top merchants and CSV export through Android's document picker.
 - Fictional demo that makes no API calls.
 - Optional strong biometric unlock using a cryptographically bound Android Keystore key.
-- Optional transaction notifications: every 2 minutes around meals using exact alarms, every 15 minutes otherwise using WorkManager. Initial synchronization is silent; later settlement/balance changes do not generate a second alert. Identical genuine purchases are tracked by occurrence.
+- Optional transaction notifications: top-ups by default, purchases optionally. Initial synchronization is silent; later settlement/balance changes do not generate a second alert. Identical genuine purchases are tracked by occurrence.
 
 ## Notification limits
 
-Checks run every 2 minutes from 11:30 to 15:00 and from 18:30 to 22:30 in phone time (`MealHours`). This needs the exact-alarm permission and the battery-optimization exemption requested when enabling alerts. Android 11 and older can stretch the interval to about 9 minutes while idle. A failed check stops the fast chain until a 15-minute check succeeds, and a firewall refusal is reported once.
+Checks run about every 15 minutes, and every 5 minutes within three days of the person's usual top-up day (`TopUps`, learned from the last four months on the device) until that month's top-up arrives. No special permission is needed. Android treats the timing as approximate and can stretch it while idle; choosing unrestricted battery use in Android settings makes it more exact. A failed check stops the alarms until a WorkManager check succeeds, and a firewall refusal is reported once.
 
-At other times only WorkManager applies. Android's minimum periodic WorkManager interval is 15 minutes. Doze, battery restrictions, connectivity and manufacturer policies can delay work. Force-stopping the application prevents background checks until it is opened again. Only transactions returned by Pluxee can be detected; the API currently requests its latest 100 movements. Older historical backfills are merged without alerts. Session expiration pauses monitoring and asks the user to log in again; passwords are never retained or retried automatically.
+WorkManager is the fallback. Android's minimum periodic WorkManager interval is 15 minutes. Doze, battery restrictions, connectivity and manufacturer policies can delay work. Force-stopping the application prevents background checks until it is opened again. Only transactions returned by Pluxee can be detected; the API currently requests its latest 100 movements. Older historical backfills are merged without alerts. Session expiration pauses monitoring and asks the user to log in again; passwords are never retained or retried automatically.
 
-Enable **Definições → Novos movimentos** after logging in. Android 13+ also asks for notification permission. Notification details are hidden by default and can be enabled separately. Channels may also be disabled in Android settings.
+Enable **Definições → Carregamentos** after logging in. Android 13+ also asks for notification permission. Notification details are hidden by default and can be enabled separately. Channels may also be disabled in Android settings.
 
 ## Local data and biometrics
 

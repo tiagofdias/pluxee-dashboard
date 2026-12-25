@@ -20,12 +20,12 @@ import java.time.format.DateTimeFormatter
 import javax.crypto.Cipher
 
 
-data class AppState(val account: Account? = null, val snapshot: Snapshot? = null, val locked: Boolean = false, val hasSaved: Boolean = false, val biometric: Boolean = false, val alerts: Boolean = false, val showDetails: Boolean = false, val loading: Boolean = false, val error: String? = null, val demo: Boolean = false)
+data class AppState(val account: Account? = null, val snapshot: Snapshot? = null, val locked: Boolean = false, val hasSaved: Boolean = false, val biometric: Boolean = false, val alerts: Boolean = false, val showDetails: Boolean = false, val purchases: Boolean = false, val loading: Boolean = false, val error: String? = null, val demo: Boolean = false)
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val context get() = getApplication<Application>().applicationContext
     val vault = SessionVault(context)
-    var state by mutableStateOf(AppState(hasSaved = vault.hasSession, biometric = vault.biometricEnabled, locked = vault.biometricEnabled && vault.hasSession, alerts = vault.alertsEnabled, showDetails = vault.showNotificationDetails))
+    var state by mutableStateOf(AppState(hasSaved = vault.hasSession, biometric = vault.biometricEnabled, locked = vault.biometricEnabled && vault.hasSession, alerts = vault.alertsEnabled, showDetails = vault.showNotificationDetails, purchases = vault.purchaseAlerts))
         private set
     private var operation: Job? = null
     init {
@@ -76,7 +76,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         catch (_: Exception) { message("Não foi possível alterar a proteção.") }
     }
     private fun opened(account: Account) {
-        state = AppState(account = account, hasSaved = true, biometric = vault.biometricEnabled, alerts = vault.alertsEnabled, showDetails = vault.showNotificationDetails)
+        state = AppState(account = account, hasSaved = true, biometric = vault.biometricEnabled, alerts = vault.alertsEnabled, showDetails = vault.showNotificationDetails, purchases = vault.purchaseAlerts)
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { runCatching { vault.readRecord(account)?.optJSONObject("snapshot")?.let { Snapshot.fromJson(it) } }.getOrNull() }
             if (state.account === account) { state = state.copy(snapshot = cached); refresh() }
@@ -114,6 +114,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun disableAlerts() { vault.disableBackground(); NotificationSchedule.cancel(context); state = state.copy(alerts = false) }
     fun details(value: Boolean) { vault.showNotificationDetails = value; state = state.copy(showDetails = value) }
+    fun purchases(value: Boolean) { vault.purchaseAlerts = value; state = state.copy(purchases = value) }
     fun lock() { if (state.biometric && !state.demo) { state = state.copy(account = null, snapshot = null, locked = true, loading = false); operation?.cancel() } }
     fun logout() { operation?.cancel(); state = state.copy(loading = true); viewModelScope.launch { clearSession(null) } }
     private suspend fun clearSession(message: String?) {

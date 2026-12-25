@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
 class PluxeeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("movements", "Movimentos do cartão", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Novos pagamentos e carregamentos" })
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("movements", "Movimentos do cartão", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Novos pagamentos e avisos da sessão" })
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("topups", "Carregamentos do cartão", NotificationManager.IMPORTANCE_HIGH).apply { description = "Dinheiro recebido no cartão" })
     }
 }
 
@@ -40,7 +41,7 @@ object SyncEngine {
             val latest = old?.optString("latest")?.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
             val fresh = PluxeeApi.snapshot(account)
             if (fresh.balance == 0.0 && fresh.movements.isEmpty() && oldSnapshot != null && oldSnapshot.balance > 1 && oldSnapshot.movements.isNotEmpty()) throw ServiceUnavailable()
-            val changes = MovementLedger.newMovements(seen, latest, fresh.movements)
+            val changes = MovementLedger.newMovements(seen, latest, fresh.movements).filter { (_, tx) -> tx.amount > 0 || vault.purchaseAlerts }
             val merged = fresh.copy(movements = MovementLedger.merge(oldSnapshot?.movements ?: emptyList(), fresh.movements))
             val keys = (seen.orEmpty() + MovementLedger.keyed(fresh.movements.filterNot { it.rejected }).map { it.first }).toList().takeLast(10000)
             val latestDay = (listOfNotNull(latest) + fresh.movements.filterNot { it.rejected }.mapNotNull { parseDay(it.date) }).maxOrNull()
@@ -65,15 +66,15 @@ object SyncEngine {
         if (!permitted(context)) return
         val text = if (vault.showNotificationDetails) "${movements.size} movimentos · total ${euros(movements.sumOf { it.amount })}" else "Abre a app para consultar os novos movimentos."
         val public = NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification).setContentTitle("Pluxee Personal").setContentText("Novos movimentos no cartão.").build()
-        post(context, "batch", 3, NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification)
+        post(context, "batch", 3, NotificationCompat.Builder(context, if (movements.any { it.amount > 0 }) "topups" else "movements").setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("${movements.size} novos movimentos").setContentText(text).setContentIntent(contentIntent(context)).setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(public).build())
     }
     private fun notifyMovement(context: Context, vault: SessionVault, key: String, tx: Movement) {
         if (!permitted(context)) return
         val generic = NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification).setContentTitle("Pluxee Personal").setContentText("Novo movimento no cartão. Abre a app para consultar.").build()
-        val notification = NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(if (tx.amount > 0) "Carregamento recebido" else "Novo pagamento")
+        val notification = NotificationCompat.Builder(context, if (tx.amount > 0) "topups" else "movements").setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (TopUps.isTopUp(tx)) "Carregamento recebido" else if (tx.amount > 0) "Crédito recebido" else "Novo pagamento")
             .setContentText(if (vault.showNotificationDetails) "${tx.merchant} · ${euros(tx.amount)}" else "Novo movimento no cartão. Abre a app para consultar.")
             .setContentIntent(contentIntent(context)).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(generic).build()
         post(context, key, 1, notification)

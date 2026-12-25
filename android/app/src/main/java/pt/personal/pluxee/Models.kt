@@ -61,6 +61,8 @@ object MovementLedger {
     }
     fun newMovements(previous: Set<String>?, latestDate: LocalDate?, fresh: List<Movement>): List<Pair<String, Movement>> {
         if (previous == null) return emptyList() // First synchronization is a silent baseline.
-        return keyed(fresh.filterNot { it.rejected }).filter { (key, tx) -> key !in previous && !tx.rejected && (latestDate == null || (parseDay(tx.date) ?: LocalDate.MIN) >= latestDate) }
+        return keyed(fresh.filterNot { it.rejected }).filter { (key, tx) -> key !in previous && !tx.rejected &&
+            // Top-ups can be published after, but dated before, the latest purchase.
+            (latestDate == null || (parseDay(tx.date) ?: LocalDate.MIN) >= (if (tx.amount > 0) latestDate.minusDays(7) else latestDate)) }
     }
 }

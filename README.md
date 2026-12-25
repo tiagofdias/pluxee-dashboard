@@ -8,8 +8,9 @@ A demonstração pública usa dados fictícios e não faz pedidos à API privada
 
 A aplicação nativa está em [`android/`](android/README.md): login direto, dashboard,
 biometria opcional, demonstração e notificações de movimentos. Não precisa de base
-de dados na cloud nem de servidor: a app verifica a Pluxee a cada 2 minutos às horas de
-refeição (11:30–15:00 e 18:30–22:30) e a cada 15 minutos no resto do dia.
+de dados na cloud nem de servidor. Avisa quando entra dinheiro no cartão: verifica a cada
+15 minutos, e a cada 5 perto do dia habitual do carregamento de cada pessoa.
+Os avisos de compras são opcionais.
 
 ## Utilização
 
