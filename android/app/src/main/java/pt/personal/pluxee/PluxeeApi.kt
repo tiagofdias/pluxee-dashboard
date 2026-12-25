@@ -15,7 +15,9 @@ import java.util.concurrent.TimeUnit
 
 class SessionExpired : Exception("A sessão Pluxee expirou. Entra novamente com email e palavra-passe.")
 class LoginRejected : Exception("A Pluxee recusou o login. Confirma os dados na app oficial antes de tentar novamente.")
-class ServiceUnavailable : Exception("Não foi possível ligar à Pluxee. Os dados guardados continuam disponíveis.")
+open class ServiceUnavailable : Exception("Não foi possível ligar à Pluxee. Os dados guardados continuam disponíveis.")
+/** The firewall in front of Pluxee answered with a web page instead of the API. */
+class AccessBlocked : ServiceUnavailable()
 class UnsupportedAccount(message: String) : Exception(message)
 
 object PluxeeApi {
@@ -30,7 +32,7 @@ object PluxeeApi {
         try {
             client.newCall(request.build()).execute().use { response ->
                 val body = response.body?.string() ?: throw ServiceUnavailable()
-                val json = try { JSONObject(body) } catch (_: Exception) { throw ServiceUnavailable() }
+                val json = try { JSONObject(body) } catch (_: Exception) { throw if (response.code == 403) AccessBlocked() else ServiceUnavailable() }
                 if (response.code >= 500 || response.code == 429) throw ServiceUnavailable()
                 if (response.code == 401 || json.optInt("code") == -1) {
                     if (session != null) throw SessionExpired() else throw LoginRejected()

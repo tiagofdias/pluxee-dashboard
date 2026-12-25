@@ -11,7 +11,7 @@ import pluxee_mobile_auth as mobile
 
 class PrivacyTests(unittest.TestCase):
     def setUp(self):
-        self.env=patch.dict(os.environ,{'APP_ORIGIN':'http://localhost','RENDER':'','CRON_SECRET':'','TELEGRAM_WEBHOOK_SECRET':''})
+        self.env=patch.dict(os.environ,{'APP_ORIGIN':'http://localhost','RENDER':'','CRON_SECRET':''})
         self.env.start()
         self.client=dashboard.app.test_client()
         auth._sessions.clear();auth._limits.clear()

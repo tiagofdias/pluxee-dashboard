@@ -1,6 +1,6 @@
 """Web Push Notification Service — PWA Push Notifications.
 
-Replaces Telegram bot notifications with native Web Push API (VAPID).
+Uses the native Web Push API (VAPID).
 Sends push notifications directly to registered PWA/browser devices.
 
 Subscriptions are stored in a local JSON file for simplicity.

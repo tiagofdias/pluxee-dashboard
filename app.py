@@ -242,8 +242,6 @@ def notification_start():
     api_claim = data.get("api_claim", "").strip() or _get_env("PLUXEE_API_CLAIM")
     card_id = data.get("card_id", "").strip() or _get_env("PLUXEE_CARD_ID")
     benefit_id = data.get("benefit_id", "").strip() or _get_env("PLUXEE_BENEFIT_ID")
-    telegram_token = data.get("telegram_token", "").strip() or _get_env("TELEGRAM_TOKEN")
-    telegram_chat_id = data.get("telegram_chat_id", "").strip() or _get_env("TELEGRAM_CHAT_ID")
     interval = int(data.get("interval", 0) or _get_env("POLL_INTERVAL_SECONDS", "300"))
 
     if not api_claim or not card_id or not benefit_id:
@@ -253,8 +251,6 @@ def notification_start():
         "api_claim": api_claim,
         "card_id": card_id,
         "benefit_id": benefit_id,
-        "telegram_token": telegram_token,
-        "telegram_chat_id": telegram_chat_id,
         "interval": interval,
     }
 
@@ -276,10 +272,6 @@ def notification_start():
         env["PLUXEE_API_CLAIM"] = api_claim
         env["PLUXEE_CARD_ID"] = card_id
         env["PLUXEE_BENEFIT_ID"] = benefit_id
-        if telegram_token:
-            env["TELEGRAM_TOKEN"] = telegram_token
-        if telegram_chat_id:
-            env["TELEGRAM_CHAT_ID"] = telegram_chat_id
         env["POLL_INTERVAL_SECONDS"] = str(interval)
 
         proc = subprocess.Popen(
@@ -325,7 +317,7 @@ def notification_stop():
 
 @app.route("/api/notifications/test", methods=["POST"])
 def notification_test():
-    """Send a test notification to Telegram."""
+    """Send a test notification."""
     try:
         from monitor import send_test_notification
         send_test_notification()
@@ -349,10 +341,6 @@ def notification_config():
         env_updates["PLUXEE_CARD_ID"] = data["card_id"].strip()
     if "benefit_id" in data:
         env_updates["PLUXEE_BENEFIT_ID"] = data["benefit_id"].strip()
-    if "telegram_token" in data:
-        env_updates["TELEGRAM_TOKEN"] = data["telegram_token"].strip()
-    if "telegram_chat_id" in data:
-        env_updates["TELEGRAM_CHAT_ID"] = data["telegram_chat_id"].strip()
     if "interval" in data:
         env_updates["POLL_INTERVAL_SECONDS"] = str(int(data["interval"]))
 
@@ -443,59 +431,26 @@ def ping():
     return jsonify({"status": "ok", "timestamp": datetime.now(timezone.utc).isoformat()})
 
 
-@app.route("/api/telegram/webhook", methods=["POST"])
-def telegram_webhook():
-    """Telegram webhook endpoint for instant command processing (e.g. /balance)."""
-    data = request.get_json() or {}
-    msg = data.get("message")
-    if not msg:
-        return jsonify({"ok": True})
-
-    text = (msg.get("text") or "").strip()
-    chat_id = msg.get("chat", {}).get("id")
-    if not text or not chat_id:
-        return jsonify({"ok": True})
-
-    auth_chat_id = _get_env("TELEGRAM_CHAT_ID")
-    if auth_chat_id and str(chat_id) != str(auth_chat_id):
-        return jsonify({"ok": True})
-
-    try:
-        from monitor import handle_telegram_message, load_config
-        config = load_config()
-        handle_telegram_message(config, text, chat_id)
-    except Exception as e:
-        traceback.print_exc()
-
-    return jsonify({"ok": True})
-
-
 @app.route("/api/cron/check", methods=["GET", "POST"])
 def cron_check():
     """Endpoint for external cron services to trigger a transaction check."""
     api_claim = _get_env("PLUXEE_API_CLAIM")
     card_id = _get_env("PLUXEE_CARD_ID")
     benefit_id = _get_env("PLUXEE_BENEFIT_ID")
-    telegram_token = _get_env("TELEGRAM_TOKEN")
-    telegram_chat_id = _get_env("TELEGRAM_CHAT_ID")
     interval = int(_get_env("POLL_INTERVAL_SECONDS", "300"))
 
     if not api_claim or not card_id or not benefit_id:
         return jsonify({"error": "PLUXEE_API_CLAIM, PLUXEE_CARD_ID, and PLUXEE_BENEFIT_ID not configured"}), 500
 
     try:
-        from monitor import check_for_new_transactions, process_telegram_updates
+        from monitor import check_for_new_transactions
         config = {
             "api_claim": api_claim,
             "card_id": card_id,
             "benefit_id": benefit_id,
-            "telegram_token": telegram_token,
-            "telegram_chat_id": telegram_chat_id,
             "interval": interval,
         }
-        process_telegram_updates(config, timeout=0)
         count, balance = check_for_new_transactions(config)
-        process_telegram_updates(config, timeout=0)
         total = sum(balance.values()) if balance else 0
 
         return jsonify({

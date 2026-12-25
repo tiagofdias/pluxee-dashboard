@@ -1,9 +1,11 @@
 package pt.personal.pluxee
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +38,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        setContent { PersonalApp(model, onBiometric = ::authenticate, onAlerts = ::enableAlerts, onExport = { csv ->
+        setContent { PersonalApp(model, onBiometric = ::authenticate, onAlerts = ::enableAlerts, onBattery = ::openBatterySettings, onExport = { csv ->
             csvContent = csv
             export.launch("pluxee-${if (model.state.demo) "demo-" else ""}movimentos.csv")
         }) }
@@ -53,6 +55,11 @@ class MainActivity : FragmentActivity() {
     private fun enableAlerts() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else model.enableAlerts()
+    }
+    /** Opens Android's own list, so no special permission is needed. */
+    private fun openBatterySettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            .onFailure { model.message("Abre Definições Android → Apps → Pluxee Personal → Bateria.") }
     }
     private fun authenticate(enable: Boolean) {
         if (!model.biometricAvailable()) { model.message("Configura uma impressão digital ou biometria forte nas definições Android."); return }

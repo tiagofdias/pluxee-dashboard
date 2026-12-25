@@ -29,8 +29,6 @@ jobs:
           PLUXEE_API_CLAIM: ${{ secrets.PLUXEE_API_CLAIM }}
           PLUXEE_CARD_ID: ${{ secrets.PLUXEE_CARD_ID }}
           PLUXEE_BENEFIT_ID: ${{ secrets.PLUXEE_BENEFIT_ID }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           test -n "$SUPABASE_URL" && test -n "$SUPABASE_SECRET_KEY" && test -n "$DASHBOARD_OWNER_ID" || { echo 'Configure private Supabase storage before enabling monitoring.'; exit 1; }
           python monitor.py --once

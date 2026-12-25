@@ -7,9 +7,10 @@ A demonstração pública usa dados fictícios e não faz pedidos à API privada
 ## Android
 
 A aplicação nativa está em [`android/`](android/README.md): login direto, dashboard,
-biometria opcional, demonstração e notificações de movimentos com verificações no
-dispositivo. Não precisa de base de dados na cloud. Os alertas usam WorkManager
-(cerca de 15 minutos, sujeitos às restrições de bateria do Android).
+biometria opcional, demonstração e notificações de movimentos. Não precisa de base
+de dados na cloud nem de servidor. Avisa quando entra dinheiro no cartão: verifica a cada
+15 minutos, e a cada 5 perto do dia habitual do carregamento de cada pessoa.
+Os avisos de compras são opcionais.
 
 ## Utilização
 
@@ -97,9 +98,10 @@ formulários de password nem tenta chamar `/api/auth` no GitHub Pages.
 
 ## Monitor pessoal separado — opcional
 
-O monitor Telegram existente continua separado das sessões web. Pode usar as
+O monitor existente continua separado das sessões web. Pode usar as
 credenciais do proprietário definidas apenas no servidor. O login de um visitante
-nunca as utiliza nem atualiza o seu histórico. As notificações web desse monitor
+nunca as utiliza nem atualiza o seu histórico. `run.py` já não o inicia: desde
+22/12/2026 a Pluxee bloqueia pedidos do servidor (Cloudflare, HTTP 403). As notificações web desse monitor
 não estão disponíveis nas sessões de login direto.
 
 ```powershell
@@ -123,8 +125,6 @@ apenas a demo.
 
 - `/ping`: estado público sem dados financeiros.
 - `/api/cron/check`: exige `Authorization: Bearer <CRON_SECRET>`.
-- `/api/telegram/webhook`: exige `X-Telegram-Bot-Api-Secret-Token`, igual a
-  `TELEGRAM_WEBHOOK_SECRET`.
 - Sem esses segredos, os endpoints automáticos recusam pedidos.
 
 ## Diagnosticar uma recusa de login sem repetir tentativas

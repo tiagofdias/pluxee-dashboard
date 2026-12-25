@@ -111,11 +111,8 @@ def main():
     signal.signal(signal.SIGTERM, _sig_handler)
     signal.signal(signal.SIGINT, _sig_handler)
 
-    # The web dashboard authenticates each user independently. Start the optional
-    # owner monitor only when its server-side credentials are configured.
-    from cloud_store import setting
-    if all(setting(key) for key in ("PLUXEE_API_CLAIM", "PLUXEE_CARD_ID", "PLUXEE_BENEFIT_ID")):
-        start_monitor()
+    # The owner monitor is not started here: Pluxee blocks this host and the Android
+    # app checks from the phone. It can still be run by hand with monitor.py.
 
     # 2. Start keepalive thread if on Render and not disabled
     if (os.getenv("RENDER") or RENDER_URL) and KEEPALIVE_MODE != "off":
