@@ -19,14 +19,12 @@ class TransactionRegressionTests(unittest.TestCase):
              patch.object(monitor, 'load_state', return_value=previous), \
              patch.object(monitor, '_load_outage_state', return_value=None), \
              patch.object(monitor, 'save_state') as save, \
-             patch.object(monitor, 'notify_transaction') as notify, \
-             patch.object(monitor, 'send_notification') as send:
+             patch.object(monitor, 'notify_transaction') as notify:
             count, actual = monitor.check_for_new_transactions(
                 dict(api_claim='test', card_id='test', benefit_id='test'))
         self.assertEqual(count, 0)
         self.assertEqual(actual, balance)
         notify.assert_not_called()
-        send.assert_not_called()
         save.assert_called_once_with(balance, [settled])
         self.assertEqual(history_store.merge_transactions([pending], [settled]), [settled])
 

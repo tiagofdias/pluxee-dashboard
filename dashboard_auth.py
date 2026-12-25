@@ -77,10 +77,8 @@ def check_private_request():
         if not expected or not hmac.compare_digest(request.headers.get('Authorization', ''), 'Bearer ' + expected):
             return jsonify(error='Não autorizado.'), 403
         return None
-    if path == '/api/telegram/webhook':
-        expected = config.setting('TELEGRAM_WEBHOOK_SECRET')
-        if not expected or not hmac.compare_digest(request.headers.get('X-Telegram-Bot-Api-Secret-Token', ''), expected):
-            return jsonify(error='Não autorizado.'), 403
+    # Android alert registration proves card ownership against Pluxee itself.
+    if path in ('/api/alerts/register', '/api/alerts/unregister'):
         return None
     public_api = {'/api/auth/login', '/api/auth/session'}
     needs_auth = path.startswith('/api/') and path not in public_api

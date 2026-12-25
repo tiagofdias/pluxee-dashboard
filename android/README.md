@@ -1,6 +1,6 @@
 # Pluxee Personal for Android
 
-Native Kotlin / Jetpack Compose companion to the web dashboard. Android 8.0+ (API 26). It calls the Pluxee mobile API directly and needs no cloud database, dashboard server, or paid service.
+Native Kotlin / Jetpack Compose companion to the web dashboard. Android 8.0+ (API 26). It calls the Pluxee mobile API directly. Near real-time alerts optionally use the dashboard server and Firebase Cloud Messaging.
 
 ## Features
 
@@ -8,11 +8,13 @@ Native Kotlin / Jetpack Compose companion to the web dashboard. Android 8.0+ (AP
 - Six-month spending comparison, top merchants and CSV export through Android's document picker.
 - Fictional demo that makes no API calls.
 - Optional strong biometric unlock using a cryptographically bound Android Keystore key.
-- Optional local transaction notifications using WorkManager. Initial synchronization is silent; later settlement/balance changes do not generate a second alert. Identical genuine purchases are tracked by occurrence.
+- Optional transaction notifications: server-triggered push, with WorkManager as fallback. Initial synchronization is silent; later settlement/balance changes do not generate a second alert. Identical genuine purchases are tracked by occurrence.
 
 ## Notification limits
 
-Android's minimum periodic WorkManager interval is 15 minutes. Doze, battery restrictions, connectivity and manufacturer policies can delay work. This is polling, not instant push. Force-stopping the application prevents background checks until it is opened again. Only transactions returned by Pluxee can be detected; the API currently requests its latest 100 movements. Older historical backfills are merged without alerts. Session expiration pauses monitoring and asks the user to log in again; passwords are never retained or retried automatically.
+With Firebase configured (see the root README), the server polls Pluxee every 60 seconds and sends a high-priority push without financial data. The app then fetches the movement itself. The delay is about a minute after Pluxee publishes the movement. Enabling alerts sends the Pluxee session (never the password) to the server, which keeps it in memory only; disabling alerts or signing out removes it.
+
+Without Firebase, or while the server is unreachable, only the fallback applies. Android's minimum periodic WorkManager interval is 15 minutes. Doze, battery restrictions, connectivity and manufacturer policies can delay work. Force-stopping the application prevents background checks until it is opened again. Only transactions returned by Pluxee can be detected; the API currently requests its latest 100 movements. Older historical backfills are merged without alerts. Session expiration pauses monitoring and asks the user to log in again; passwords are never retained or retried automatically.
 
 Enable **Definições → Novos movimentos** after logging in. Android 13+ also asks for notification permission. Notification details are hidden by default and can be enabled separately. Channels may also be disabled in Android settings.
 

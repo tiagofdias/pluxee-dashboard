@@ -5,3 +5,4 @@ requests==2.34.2
 pywebpush>=2.0.0
 
 cryptography>=43.0
+google-auth>=2.40.0

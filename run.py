@@ -114,7 +114,8 @@ def main():
     # The web dashboard authenticates each user independently. Start the optional
     # owner monitor only when its server-side credentials are configured.
     from cloud_store import setting
-    if all(setting(key) for key in ("PLUXEE_API_CLAIM", "PLUXEE_CARD_ID", "PLUXEE_BENEFIT_ID")):
+    # Android alerts poll inside the web process, so the monitor would only duplicate requests.
+    if not setting("FIREBASE_SERVICE_ACCOUNT_JSON") and all(setting(key) for key in ("PLUXEE_API_CLAIM", "PLUXEE_CARD_ID", "PLUXEE_BENEFIT_ID")):
         start_monitor()
 
     # 2. Start keepalive thread if on Render and not disabled

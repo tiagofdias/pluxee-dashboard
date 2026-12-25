@@ -26,6 +26,7 @@ class PluxeeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("movements", "Movimentos do cartão", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Novos pagamentos e carregamentos" })
+        RealtimeAlerts.initialize(this)
     }
 }
 
@@ -87,10 +88,16 @@ object SyncEngine {
 }
 
 class MovementWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    // Android 11 and older run expedited work as a foreground service.
+    override suspend fun getForegroundInfo() = ForegroundInfo(4, NotificationCompat.Builder(applicationContext, "movements").setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle("A verificar movimentos").setSilent(true).setPriority(NotificationCompat.PRIORITY_LOW).build())
     override suspend fun doWork(): Result {
         val vault = SessionVault(applicationContext)
         val account = try { vault.backgroundAccount() } catch (_: Exception) { vault.disableBackground(); return Result.success() } ?: return Result.success()
-        return try { SyncEngine.refresh(applicationContext, account, notify = true); Result.success() }
+        return try { SyncEngine.refresh(applicationContext, account, notify = true)
+            withContext(Dispatchers.IO) { if (vault.backgroundMatches(account)) RealtimeAlerts.register(account) }
+            Result.success()
+        }
         catch (_: SessionExpired) {
             SyncEngine.mutex.withLock {
                 if (vault.backgroundMatches(account)) { vault.disableBackground(); NotificationSchedule.cancel(applicationContext); SyncEngine.notifyExpired(applicationContext) }
@@ -110,5 +117,16 @@ object NotificationSchedule {
             .setInitialDelay(15, TimeUnit.MINUTES).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("movement-check", ExistingPeriodicWorkPolicy.UPDATE, work)
     }
-    fun cancel(context: Context) { WorkManager.getInstance(context).cancelUniqueWork("movement-check") }
+    /** APPEND_OR_REPLACE: a push arriving during a check must cause another one. */
+    fun checkNow(context: Context) {
+        if (!SessionVault(context).alertsEnabled) return
+        val work = OneTimeWorkRequestBuilder<MovementWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
+        WorkManager.getInstance(context).enqueueUniqueWork("movement-push", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+    }
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork("movement-check")
+        WorkManager.getInstance(context).cancelUniqueWork("movement-push")
+    }
 }

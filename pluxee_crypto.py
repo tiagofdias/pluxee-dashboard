@@ -21,3 +21,11 @@ def encrypt(value, iv=None):
     padded = padder.update(str(value).encode('utf-8')) + padder.finalize()
     cipher = Cipher(algorithms.AES(PROTOCOL_KEY), modes.CBC(iv.encode('ascii'))).encryptor()
     return base64.b64encode(cipher.update(padded) + cipher.finalize()).decode('ascii') + iv
+
+
+def decrypt(value):
+    """Reverse encrypt(): base64 ciphertext followed by its 16-character IV."""
+    cipher = Cipher(algorithms.AES(PROTOCOL_KEY), modes.CBC(value[-16:].encode('ascii'))).decryptor()
+    padded = cipher.update(base64.b64decode(value[:-16], validate=True)) + cipher.finalize()
+    unpadder = padding.PKCS7(128).unpadder()
+    return (unpadder.update(padded) + unpadder.finalize()).decode('utf-8')

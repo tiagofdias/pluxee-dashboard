@@ -46,6 +46,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         operation = viewModelScope.launch {
             try {
                 val account = withContext(Dispatchers.IO) { PluxeeApi.login(email, password, vault.deviceId, Build.MODEL) }
+                val previous = backgroundAccount()
                 SyncEngine.mutex.withLock {
                     withContext(Dispatchers.IO) {
                         // A new login never inherits another account's monitoring grant.
@@ -53,6 +54,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         vault.saveWithoutBiometric(account)
                     }
                 }
+                revokeRemote(previous)
                 opened(account)
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
@@ -105,20 +107,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val snapshot = SyncEngine.refresh(context, account, notify = false)
                 SyncEngine.mutex.withLock { withContext(Dispatchers.IO) { vault.allowBackground(account); NotificationSchedule.start(context) } }
-                state = state.copy(snapshot = snapshot, alerts = true, loading = false)
+                state = state.copy(snapshot = snapshot, alerts = true)
+                val realtime = withContext(Dispatchers.IO) { RealtimeAlerts.register(account) }
+                state = state.copy(loading = false, error = if (realtime) null else "Alertas ativos, mas o servidor não respondeu. Até à próxima ligação, a verificação é feita a cada 15 minutos.")
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 if (error is SessionExpired) clearSession(error.message ?: "A sessão expirou.") else message(safeMessage(error))
             }
         }
     }
-    fun disableAlerts() { vault.disableBackground(); NotificationSchedule.cancel(context); state = state.copy(alerts = false) }
+    fun disableAlerts() {
+        val account = backgroundAccount()
+        vault.disableBackground(); NotificationSchedule.cancel(context); state = state.copy(alerts = false)
+        revokeRemote(account)
+    }
+    /** The server must not keep a session this phone has given up. */
+    private fun revokeRemote(account: Account?) { if (account != null) viewModelScope.launch(Dispatchers.IO) { RealtimeAlerts.unregister(account) } }
+    private fun backgroundAccount(): Account? = runCatching { vault.backgroundAccount() }.getOrNull()
     fun details(value: Boolean) { vault.showNotificationDetails = value; state = state.copy(showDetails = value) }
     fun lock() { if (state.biometric && !state.demo) { state = state.copy(account = null, snapshot = null, locked = true, loading = false); operation?.cancel() } }
     fun logout() { operation?.cancel(); state = state.copy(loading = true); viewModelScope.launch { clearSession(null) } }
     private suspend fun clearSession(message: String?) {
+        val account = backgroundAccount()
         SyncEngine.mutex.withLock { withContext(Dispatchers.IO) { NotificationSchedule.cancel(context); vault.clearAll(); context.getSystemService(NotificationManager::class.java).cancelAll() } }
         state = AppState(error = message)
+        revokeRemote(account)
     }
     fun demo() {
         if (state.hasSaved) { message("Termina a sessão guardada antes de abrir a demonstração."); return }

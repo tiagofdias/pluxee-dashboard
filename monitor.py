@@ -1,7 +1,7 @@
-"""Pluxee Transaction Monitor — Telegram Push Notifications.
+"""Pluxee Transaction Monitor — Web Push Notifications.
 
 Periodically checks for new Pluxee transactions using the official Mobile API
-and sends push notifications via Telegram, including the transaction details
+and sends web push notifications, including the transaction details
 and exact remaining balance.
 
 Usage:
@@ -15,11 +15,9 @@ import sys
 import json
 import time
 import signal
-import hashlib
-import io
 import argparse
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import requests
 
@@ -75,8 +73,6 @@ def load_config():
     api_claim = os.getenv("PLUXEE_API_CLAIM", "").strip()
     card_id = os.getenv("PLUXEE_CARD_ID", "").strip()
     benefit_id = os.getenv("PLUXEE_BENEFIT_ID", "").strip()
-    telegram_token = os.getenv("TELEGRAM_TOKEN", "").strip()
-    telegram_chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     interval = int(os.getenv("POLL_INTERVAL_SECONDS", "60"))
 
     if not api_claim or not card_id or not benefit_id:
@@ -87,8 +83,6 @@ def load_config():
         "api_claim": api_claim,
         "card_id": card_id,
         "benefit_id": benefit_id,
-        "telegram_token": telegram_token,
-        "telegram_chat_id": telegram_chat_id,
         "interval": interval,
     }
 
@@ -137,18 +131,6 @@ def _tx_fingerprint(tx):
     """Create a unique fingerprint for a transaction."""
     return history_store.tx_fingerprint(tx)
 
-
-# ---------------------------------------------------------------------------
-# Telegram credentials helper
-# ---------------------------------------------------------------------------
-
-def _telegram_get_credentials():
-    """Get Telegram bot credentials from environment."""
-    token = os.getenv("TELEGRAM_TOKEN", "").strip()
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if token and chat_id:
-        return token, chat_id
-    return None, None
 
 # ---------------------------------------------------------------------------
 # Outage detection
@@ -214,368 +196,17 @@ def _clear_outage_state():
         pass
 
 # ---------------------------------------------------------------------------
-# Telegram Notifications
+# Notifications
 # ---------------------------------------------------------------------------
 
-def fmt_eur(val, show_sign=False):
-    """Format a float as a Euro string like €12,34."""
-    formatted = f"{abs(val):,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
-    if val < 0:
-        return f"-€{formatted}"
-    if show_sign and val > 0:
-        return f"+€{formatted}"
-    return f"€{formatted}"
-
-
-def send_notification(title, message):
-    """Send push notification directly via Telegram Bot API."""
-    token, chat_id = _telegram_get_credentials()
-    if not token or not chat_id:
-        log.warning("Telegram credentials not configured; skipping notification.")
-        return False
-
-    url = f"https://api.telegram.org/bot{token}/sendMessage"
-    text = f"<b>{title}</b>\n\n{message}"
-    try:
-        r = requests.post(
-            url,
-            json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-            timeout=10,
-        )
-        if r.status_code == 200:
-            log.info(f"Telegram notification sent: {title}")
-            return True
-        else:
-            log.warning(f"Telegram responded with status {r.status_code}: {r.text}")
-            return False
-    except Exception as e:
-        log.error(f"Failed to send Telegram notification: {e}")
-        return False
-
-    return False
-
-
-def send_push(title, message):
-    """Send push notification to all registered PWA devices."""
-    try:
-        push_notifications.send_push_notification(
-            title=title,
-            body=message.replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", ""),
-            url="/",
-        )
-    except Exception as e:
-        log.error(f"Failed to send push notification: {e}")
-
-
 def notify_transaction(tx, balance_after):
-    """Send a Telegram notification for a single transaction (payment or recharge)."""
-    is_credit = tx["amount"] > 0
-    if is_credit:
-        title = "🟢 Pluxee — Carregamento Recebido"
-        balance_label = "Saldo atual"
-    else:
-        title = "🔴 Pluxee — Pagamento Efetuado"
-        balance_label = "Saldo atual"
-
-    amount_str = fmt_eur(tx["amount"], show_sign=True)
-    balance_str = fmt_eur(balance_after)
-
-    message = (
-        f"<b>{tx['description']}</b>\n"
-        f"Montante: <b>{amount_str}</b>\n\n"
-        f"💰 {balance_label}: <b>{balance_str}</b>"
-    )
-
-    send_notification(title, message)
-    # Also send push notification
+    """Send a push notification for a single transaction (payment or recharge)."""
     push_notifications.send_transaction_notification(tx, balance_after)
 
 
 def send_test_notification():
-    """Send a test notification to verify the Telegram setup."""
-    send_notification(
-        title="🔔 Pluxee Monitor — Teste",
-        message=(
-            "O monitor Pluxee está a funcionar!\n"
-            "Irá receber alertas automáticos sempre que houver novas transações ou carregamentos."
-        ),
-    )
-    # Also test push
+    """Send a test notification to every registered device."""
     push_notifications.send_test_push_notification()
-
-
-# ---------------------------------------------------------------------------
-# Interactive Telegram Bot Commands (/balance, /help, etc.)
-# ---------------------------------------------------------------------------
-
-def send_telegram_direct(config, chat_id, text):
-    """Send a direct message to a specific chat_id."""
-    token = config.get("telegram_token") or os.getenv("TELEGRAM_TOKEN", "").strip()
-    if not token or not chat_id:
-        return False
-    try:
-        r = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
-            timeout=10,
-        )
-        return r.status_code == 200
-    except Exception as e:
-        log.error(f"Failed to send direct message to {chat_id}: {e}")
-        return False
-
-
-def calculate_financial_stats(transactions):
-    """Calculate weekly spend, last month spend, monthly average spend, and average monthly savings."""
-    if not transactions:
-        return {
-            "this_week": 0.0,
-            "last_month": 0.0,
-            "last_month_name": "Mês passado",
-            "monthly_avg": 0.0,
-            "avg_savings": 0.0,
-            "last_savings": 0.0,
-            "last_deposit_date": "",
-        }
-
-    def parse_d(d_str):
-        try:
-            return datetime.strptime(d_str, "%d/%m/%Y").date()
-        except Exception:
-            return None
-
-    today = datetime.now().date()
-    monday = today - timedelta(days=today.weekday())
-
-    # 1. Total spend this week (Monday to today)
-    this_week_spend = sum(
-        abs(t["amount"]) for t in transactions
-        if t.get("amount", 0) < 0 and parse_d(t.get("date", "")) and parse_d(t["date"]) >= monday
-    )
-
-    # 2. Total spend last month
-    first_of_this_month = today.replace(day=1)
-    last_day_of_prev_month = first_of_this_month - timedelta(days=1)
-    prev_month = last_day_of_prev_month.month
-    prev_month_year = last_day_of_prev_month.year
-
-    month_names = {
-        1: "Janeiro", 2: "Fevereiro", 3: "Março", 4: "Abril",
-        5: "Maio", 6: "Junho", 7: "Julho", 8: "Agosto",
-        9: "Setembro", 10: "Outubro", 11: "Novembro", 12: "Dezembro"
-    }
-    last_month_name = month_names.get(prev_month, f"Mês {prev_month}")
-
-    last_month_spend = sum(
-        abs(t["amount"]) for t in transactions
-        if t.get("amount", 0) < 0 and parse_d(t.get("date", ""))
-        and parse_d(t["date"]).month == prev_month
-        and parse_d(t["date"]).year == prev_month_year
-    )
-
-    # 3. Monthly average spend
-    monthly_spends = {}
-    for t in transactions:
-        if t.get("amount", 0) < 0:
-            d = parse_d(t.get("date", ""))
-            if d:
-                key = (d.year, d.month)
-                monthly_spends[key] = monthly_spends.get(key, 0.0) + abs(t["amount"])
-
-    monthly_avg = sum(monthly_spends.values()) / len(monthly_spends) if monthly_spends else 0.0
-
-    # 4. Average monthly savings (what rests before arriving another payment from company)
-    savings_list = []
-    last_savings = 0.0
-    last_deposit_date = ""
-
-    for i, t in enumerate(transactions):
-        desc = (t.get("description") or "").lower()
-        amt = t.get("amount", 0)
-        if amt > 50 or "carregamento" in desc:
-            if i + 1 < len(transactions):
-                prev_tx = transactions[i + 1]
-                bal_before = prev_tx.get("balance")
-                if bal_before is not None:
-                    savings_list.append(bal_before)
-                    if not last_deposit_date:
-                        last_savings = bal_before
-                        last_deposit_date = t.get("date", "")
-
-    avg_savings = sum(savings_list) / len(savings_list) if savings_list else 0.0
-
-    return {
-        "this_week": this_week_spend,
-        "last_month": last_month_spend,
-        "last_month_name": last_month_name,
-        "monthly_avg": monthly_avg,
-        "avg_savings": avg_savings,
-        "last_savings": last_savings,
-        "last_deposit_date": last_deposit_date,
-    }
-
-
-def format_balance_response(balance, transactions=None, is_cached=False):
-    """Format the clean financial summary requested for Telegram (/balance)."""
-    total = sum(balance.values()) if isinstance(balance, dict) else float(balance)
-    total_str = fmt_eur(total)
-
-    stats = calculate_financial_stats(transactions or [])
-    balance_title = "💰 <b>Saldo Atual (último sincronizado):</b>" if is_cached else "💰 <b>Saldo Atual:</b>"
-
-    lines = [
-        "💳 <b>Pluxee — Saldo & Estatísticas</b>\n",
-        f"{balance_title} <b>{total_str}</b>\n",
-        "📉 <b>Gastos:</b>",
-        f"• <b>Esta semana:</b> {fmt_eur(stats['this_week'])}",
-        f"• <b>Mês passado ({stats['last_month_name']}):</b> {fmt_eur(stats['last_month'])}",
-        f"• <b>Média mensal:</b> {fmt_eur(stats['monthly_avg'])}/mês\n",
-        "🐖 <b>Poupança Média Mensal:</b>",
-        f"• <b>Média residual:</b> <b>{fmt_eur(stats['avg_savings'])}</b>",
-        f"  <i>(o que sobra antes do novo carregamento da empresa)</i>",
-    ]
-
-    if stats["last_deposit_date"]:
-        lines.append(f"• <b>Último remanescente:</b> {fmt_eur(stats['last_savings'])} <i>(antes de {stats['last_deposit_date']})</i>")
-
-    if is_cached:
-        lines.append("\n<i>⚠️ Nota: Servidores da Pluxee em manutenção temporária. A apresentar dados sincronizados.</i>")
-
-    return "\n".join(lines)
-
-
-def format_help_response():
-    """Format help text for Telegram bot."""
-    return (
-        "👋 <b>Olá! Monitor Pluxee Cartão Refeição</b>\n\n"
-        "Comandos disponíveis:\n"
-        "• /balance ou /saldo — Consulta o teu saldo atual, gastos e poupança média.\n"
-        "• /help ou /ajuda — Mostra esta mensagem de ajuda.\n\n"
-        "🔔 Receberás notificações automáticas sempre que:\n"
-        "• Fizeres um pagamento (🔴 Pagamento Efetuado)\n"
-        "• A tua empresa carregar o cartão (🟢 Carregamento Recebido)"
-    )
-
-
-def handle_balance_command(config, chat_id):
-    """Fetch live balance and historical transactions to reply with full stats."""
-    log.info(f"Handling /balance command for chat {chat_id}")
-    balance = None
-    transactions = None
-
-    state = load_state()
-    cached_txs = state.get("transactions", []) if state else []
-
-    # 1. Try fetching live data from Pluxee API
-    try:
-        api_claim = config.get("api_claim") or os.getenv("PLUXEE_API_CLAIM", "").strip()
-        card_id = config.get("card_id") or os.getenv("PLUXEE_CARD_ID", "").strip()
-        benefit_id = config.get("benefit_id") or os.getenv("PLUXEE_BENEFIT_ID", "").strip()
-        if api_claim and card_id and benefit_id:
-            result = fetch_all(api_claim, card_id, benefit_id, num=100)
-            balance = result.get("balance")
-            transactions = result.get("transactions")
-    except Exception as e:
-        log.warning(f"Could not fetch live balance from API: {e}")
-
-    # Fall back to cached balance if API failed
-    if not balance and state:
-        balance = state.get("balance")
-
-    if not balance:
-        send_telegram_direct(
-            config,
-            chat_id,
-            "⚠️ Não foi possível obter o saldo da Pluxee de momento. Tente novamente mais tarde.",
-        )
-        return
-
-    # Combine fetched and cached transactions for maximum history
-    all_txs = list(transactions or [])
-    seen_fps = set(_tx_fingerprint(t) for t in all_txs)
-    for t in cached_txs:
-        fp = _tx_fingerprint(t)
-        if fp not in seen_fps:
-            all_txs.append(t)
-            seen_fps.add(fp)
-
-    is_cached = (transactions is None)
-    text = format_balance_response(balance, all_txs, is_cached=is_cached)
-    send_telegram_direct(config, chat_id, text)
-
-
-def handle_telegram_message(config, text, chat_id):
-    """Handle an incoming Telegram text command."""
-    cmd = text.strip().lower()
-    if cmd.startswith("/balance") or cmd.startswith("/saldo"):
-        handle_balance_command(config, chat_id)
-        return True
-    elif cmd.startswith("/start") or cmd.startswith("/help") or cmd.startswith("/ajuda"):
-        send_telegram_direct(config, chat_id, format_help_response())
-        return True
-    return False
-
-
-def process_telegram_updates(config, offset=None, timeout=0):
-    """Fetch and process pending Telegram updates."""
-    token = config.get("telegram_token") or os.getenv("TELEGRAM_TOKEN", "").strip()
-    if not token:
-        return offset
-
-    try:
-        params = {"timeout": timeout}
-        if offset is not None:
-            params["offset"] = offset
-
-        r = requests.get(
-            f"https://api.telegram.org/bot{token}/getUpdates",
-            params=params,
-            timeout=timeout + 10,
-        )
-        if r.status_code != 200:
-            return offset
-
-        data = r.json()
-        if not data.get("ok"):
-            return offset
-
-        updates = data.get("result", [])
-        new_offset = offset
-
-        for upd in updates:
-            upd_id = upd.get("update_id")
-            if new_offset is None or upd_id >= new_offset:
-                new_offset = upd_id + 1
-
-            msg = upd.get("message")
-            if not msg:
-                continue
-
-            text = msg.get("text", "")
-            chat_id = msg.get("chat", {}).get("id")
-            if not text or not chat_id:
-                continue
-
-            # Check if chat is authorized
-            auth_chat_id = str(config.get("telegram_chat_id") or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
-            if auth_chat_id and str(chat_id) != auth_chat_id:
-                log.warning(f"Ignoring command from unauthorized chat {chat_id}")
-                continue
-
-            handle_telegram_message(config, text, chat_id)
-
-        # Acknowledge processed updates so Telegram clears them from queue
-        if new_offset is not None and new_offset != offset:
-            requests.get(
-                f"https://api.telegram.org/bot{token}/getUpdates",
-                params={"offset": new_offset, "timeout": 0},
-                timeout=5,
-            )
-
-        return new_offset
-    except Exception as e:
-        log.error(f"Failed to process Telegram updates: {e}")
-        return offset
 
 # ---------------------------------------------------------------------------
 # PID management
@@ -627,7 +258,7 @@ _last_auth_notif_time = 0
 
 
 def check_for_new_transactions(config):
-    """Check Pluxee for new transactions via Mobile API and notify on Telegram."""
+    """Check Pluxee for new transactions via Mobile API and notify."""
     global _last_auth_notif_time
     log.info("Checking for new transactions via Pluxee Mobile API...")
 
@@ -640,13 +271,6 @@ def check_for_new_transactions(config):
         # Cooldown: send auth notification at most once every 12 hours to prevent spamming
         if now - _last_auth_notif_time > 43200:
             _last_auth_notif_time = now
-            send_notification(
-                title="⚠️ Pluxee — Sessão Expirada",
-                message=(
-                    "A sessão da API móvel do Pluxee expirou (401).\n"
-                    "Por favor, atualize o PLUXEE_API_CLAIM nas definições."
-                ),
-            )
             push_notifications.send_auth_expired_notification()
         return 0, None
     except PluxeeConnectionError as e:
@@ -677,14 +301,6 @@ def check_for_new_transactions(config):
             outage_state = _save_outage_state(prev_balance)
             log.warning("⚠️ Outage detected! API returned empty data. Skipping notifications.")
             prev_total = sum(prev_balance.values())
-            send_notification(
-                title="⚠️ Pluxee — Sistema indisponível",
-                message=(
-                    f"O sistema Pluxee parece estar em baixo.\n"
-                    f"As notificações estão pausadas até o sistema recuperar.\n\n"
-                    f"💰 Último saldo conhecido: {fmt_eur(prev_total)}"
-                ),
-            )
             push_notifications.send_outage_notification(prev_total)
             _mark_outage_notified()
         else:
@@ -695,10 +311,6 @@ def check_for_new_transactions(config):
     if outage_state is not None:
         log.info("✅ System recovered! Reconciling state silently.")
         _clear_outage_state()
-        send_notification(
-            title="✅ Pluxee — Sistema recuperado",
-            message=f"O sistema Pluxee está novamente operacional.\n\n💰 Saldo atual: {fmt_eur(total)}",
-        )
         push_notifications.send_recovery_notification(total)
         save_state(current_balance, current_txs)
         return 0, current_balance
@@ -773,7 +385,7 @@ def _handle_signal(signum, frame):
 
 
 def run_loop(config):
-    """Run the monitor in a continuous loop, handling both transaction checks and Telegram bot commands."""
+    """Run the monitor in a continuous loop."""
     global _running
 
     signal.signal(signal.SIGTERM, _handle_signal)
@@ -786,7 +398,6 @@ def run_loop(config):
 
     last_check_time = 0
     last_ping_time = time.time()
-    offset = None
 
     try:
         while _running:
@@ -809,8 +420,7 @@ def run_loop(config):
                     except Exception as e:
                         log.debug("Keep-alive ping failed: %s", e)
 
-            # Poll for Telegram commands like /balance
-            offset = process_telegram_updates(config, offset=offset, timeout=2)
+            time.sleep(2)
     finally:
         remove_pid()
         log.info("Monitor stopped.")
@@ -820,23 +430,17 @@ def run_loop(config):
 # ---------------------------------------------------------------------------
 
 def main():
-    parser = argparse.ArgumentParser(description="Pluxee Transaction Monitor (Telegram)")
+    parser = argparse.ArgumentParser(description="Pluxee Transaction Monitor")
     parser.add_argument("--once", action="store_true", help="Run a single check and exit")
-    parser.add_argument("--poll", action="store_true", help="Process pending Telegram commands (like /balance) and exit")
-    parser.add_argument("--test", action="store_true", help="Send a test Telegram notification and exit")
+    parser.add_argument("--test", action="store_true", help="Send a test notification and exit")
     parser.add_argument("--status", action="store_true", help="Check if the monitor is running")
     parser.add_argument("--stop", action="store_true", help="Stop a running monitor")
     args = parser.parse_args()
 
     config = load_config()
 
-    if args.poll:
-        log.info("Processing pending Telegram commands...")
-        process_telegram_updates(config, timeout=0)
-        return
-
     if args.test:
-        log.info("Sending test notification to Telegram...")
+        log.info("Sending test notification...")
         send_test_notification()
         return
 
@@ -859,9 +463,7 @@ def main():
         return
 
     if args.once:
-        process_telegram_updates(config, timeout=0)
         count, balance = check_for_new_transactions(config)
-        process_telegram_updates(config, timeout=0)
         if balance:
             total = sum(balance.values())
             print(f"Check complete. {count} new transaction(s). Balance: €{total:.2f}")
