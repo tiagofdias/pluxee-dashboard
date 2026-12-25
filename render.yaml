@@ -13,14 +13,12 @@ services:
       - key: POLL_INTERVAL_SECONDS
         value: "60"
       - key: KEEPALIVE_MODE
-        value: "always"
+        value: "smart"
       - key: PLUXEE_API_CLAIM
         sync: false # Set manually in Render dashboard
       - key: PLUXEE_CARD_ID
         sync: false
       - key: PLUXEE_BENEFIT_ID
-        sync: false
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: VAPID_PUBLIC_KEY
         sync: false

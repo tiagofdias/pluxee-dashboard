@@ -1,9 +1,14 @@
 package pt.personal.pluxee
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,8 +36,9 @@ class MainActivity : FragmentActivity() {
         csvContent = null
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) model.enableAlerts() else model.message("A permissão foi recusada. Podes ativá-la nas definições Android.")
+        if (granted) requestBattery() else model.message("A permissão foi recusada. Podes ativá-la nas definições Android.")
     }
+    private val battery = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.enableAlerts() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -52,7 +58,13 @@ class MainActivity : FragmentActivity() {
     }
     private fun enableAlerts() {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else model.enableAlerts()
+        else requestBattery()
+    }
+    /** Without this exemption Android cuts the network while the screen is off. Declining still enables alerts. */
+    @SuppressLint("BatteryLife")
+    private fun requestBattery() {
+        if (getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) { model.enableAlerts(); return }
+        runCatching { battery.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }.onFailure { model.enableAlerts() }
     }
     private fun authenticate(enable: Boolean) {
         if (!model.biometricAvailable()) { model.message("Configura uma impressão digital ou biometria forte nas definições Android."); return }

@@ -27,9 +27,6 @@ import cloud_store
 import dashboard_auth
 app.register_blueprint(dashboard_auth.blueprint)
 app.before_request(dashboard_auth.check_private_request)
-import realtime_alerts
-app.register_blueprint(realtime_alerts.blueprint)
-realtime_alerts.announce_restart()
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 
 

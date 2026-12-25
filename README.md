@@ -8,22 +8,8 @@ A demonstração pública usa dados fictícios e não faz pedidos à API privada
 
 A aplicação nativa está em [`android/`](android/README.md): login direto, dashboard,
 biometria opcional, demonstração e notificações de movimentos. Não precisa de base
-de dados na cloud. O servidor consulta a Pluxee a cada 60 segundos e acorda a app por
-Firebase Cloud Messaging; sem servidor, a app verifica a cada 15 minutos.
-
-### Alertas em tempo real
-
-1. Criar um projeto Firebase com a app Android `pt.personal.pluxee`.
-2. Copiar de `google-services.json` para `android/gradle.properties`: `project_id`,
-   `mobilesdk_app_id`, `current_key` e `project_number`. São identificadores públicos.
-3. No Render, definir `FIREBASE_SERVICE_ACCOUNT_JSON` com a chave da conta de serviço
-   (secreta, nunca no Git) e `KEEPALIVE_MODE=always`. `PLUXEE_BENEFIT_ID` tem de
-   existir: só essa conta pode registar um telemóvel.
-4. Compilar e instalar a app, e ativar **Definições → Novos movimentos**.
-
-O push não leva valores nem comerciantes. A sessão entregue pela app fica só na
-memória do processo; após um reinício, o servidor pede à app que se registe de novo.
-Com estes alertas ativos, `run.py` não inicia o monitor separado.
+de dados na cloud nem de servidor: a app verifica a Pluxee a cada 2 minutos às horas de
+refeição (11:30–15:00 e 18:30–22:30) e a cada 15 minutos no resto do dia.
 
 ## Utilização
 
@@ -113,7 +99,8 @@ formulários de password nem tenta chamar `/api/auth` no GitHub Pages.
 
 O monitor existente continua separado das sessões web. Pode usar as
 credenciais do proprietário definidas apenas no servidor. O login de um visitante
-nunca as utiliza nem atualiza o seu histórico. As notificações web desse monitor
+nunca as utiliza nem atualiza o seu histórico. `run.py` já não o inicia: desde
+22/12/2026 a Pluxee bloqueia pedidos do servidor (Cloudflare, HTTP 403). As notificações web desse monitor
 não estão disponíveis nas sessões de login direto.
 
 ```powershell
@@ -137,7 +124,6 @@ apenas a demo.
 
 - `/ping`: estado público sem dados financeiros.
 - `/api/cron/check`: exige `Authorization: Bearer <CRON_SECRET>`.
-- `/api/alerts/register`: exige uma sessão Pluxee válida da conta proprietária.
 - Sem esses segredos, os endpoints automáticos recusam pedidos.
 
 ## Diagnosticar uma recusa de login sem repetir tentativas

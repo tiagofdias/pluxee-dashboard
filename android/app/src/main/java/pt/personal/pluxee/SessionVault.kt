@@ -27,6 +27,9 @@ class SessionVault(private val context: Context) {
     var showNotificationDetails: Boolean
         get() = prefs.getBoolean("details", false)
         set(value) { prefs.edit().putBoolean("details", value).commit() }
+    var blockNotified: Boolean
+        get() = prefs.getBoolean("block_notified", false)
+        set(value) { if (value != blockNotified) prefs.edit().putBoolean("block_notified", value).commit() }
     val deviceId: String get() = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).commit() }
 
     private fun key(alias: String, biometric: Boolean): SecretKey {

@@ -26,7 +26,6 @@ class PluxeeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("movements", "Movimentos do cartão", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Novos pagamentos e carregamentos" })
-        RealtimeAlerts.initialize(this)
     }
 }
 
@@ -79,6 +78,12 @@ object SyncEngine {
             .setContentIntent(contentIntent(context)).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(generic).build()
         post(context, key, 1, notification)
     }
+    fun notifyBlocked(context: Context) {
+        if (!permitted(context)) return
+        post(context, "blocked", 4, NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("A Pluxee está a recusar as verificações").setContentText("Os alertas podem falhar. Confirma os movimentos na app oficial.")
+            .setContentIntent(contentIntent(context)).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build())
+    }
     fun notifyExpired(context: Context) {
         if (!permitted(context)) return
         post(context, "session", 2, NotificationCompat.Builder(context, "movements").setSmallIcon(R.drawable.ic_notification)
@@ -87,26 +92,37 @@ object SyncEngine {
     }
 }
 
-class MovementWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    // Android 11 and older run expedited work as a foreground service.
-    override suspend fun getForegroundInfo() = ForegroundInfo(4, NotificationCompat.Builder(applicationContext, "movements").setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle("A verificar movimentos").setSilent(true).setPriority(NotificationCompat.PRIORITY_LOW).build())
-    override suspend fun doWork(): Result {
-        val vault = SessionVault(applicationContext)
-        val account = try { vault.backgroundAccount() } catch (_: Exception) { vault.disableBackground(); return Result.success() } ?: return Result.success()
-        return try { SyncEngine.refresh(applicationContext, account, notify = true)
-            withContext(Dispatchers.IO) { if (vault.backgroundMatches(account)) RealtimeAlerts.register(account) }
-            Result.success()
-        }
-        catch (_: SessionExpired) {
+enum class CheckResult { OK, FAILED, STOPPED }
+
+/** One unattended check, shared by the alarm and the 15-minute worker. */
+object BackgroundCheck {
+    suspend fun run(context: Context): CheckResult {
+        val vault = SessionVault(context)
+        val account = try { vault.backgroundAccount() } catch (_: Exception) { vault.disableBackground(); null } ?: return CheckResult.STOPPED
+        return try {
+            SyncEngine.refresh(context, account, notify = true)
+            vault.blockNotified = false
+            CheckResult.OK
+        } catch (_: SessionExpired) {
             SyncEngine.mutex.withLock {
-                if (vault.backgroundMatches(account)) { vault.disableBackground(); NotificationSchedule.cancel(applicationContext); SyncEngine.notifyExpired(applicationContext) }
+                if (vault.backgroundMatches(account)) { vault.disableBackground(); NotificationSchedule.cancel(context); SyncEngine.notifyExpired(context) }
             }
-            Result.success()
+            CheckResult.STOPPED
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
-            if (runAttemptCount < 3) Result.retry() else Result.success()
+            // Say it once: silent failure would look like "no new movements".
+            if (error is AccessBlocked && !vault.blockNotified) { vault.blockNotified = true; SyncEngine.notifyBlocked(context) }
+            CheckResult.FAILED
         }
+    }
+}
+
+class MovementWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
+    override suspend fun doWork(): Result = when (BackgroundCheck.run(applicationContext)) {
+        // Also restores the alarm chain after a reboot, app update or missed alarm.
+        CheckResult.OK -> { FastSchedule.next(applicationContext); Result.success() }
+        CheckResult.STOPPED -> Result.success()
+        CheckResult.FAILED -> if (runAttemptCount < 3) Result.retry() else Result.success()
     }
 }
 
@@ -116,17 +132,10 @@ object NotificationSchedule {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setInitialDelay(15, TimeUnit.MINUTES).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("movement-check", ExistingPeriodicWorkPolicy.UPDATE, work)
-    }
-    /** APPEND_OR_REPLACE: a push arriving during a check must cause another one. */
-    fun checkNow(context: Context) {
-        if (!SessionVault(context).alertsEnabled) return
-        val work = OneTimeWorkRequestBuilder<MovementWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST).setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS).build()
-        WorkManager.getInstance(context).enqueueUniqueWork("movement-push", ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+        FastSchedule.next(context)
     }
     fun cancel(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork("movement-check")
-        WorkManager.getInstance(context).cancelUniqueWork("movement-push")
+        FastSchedule.cancel(context)
     }
 }
